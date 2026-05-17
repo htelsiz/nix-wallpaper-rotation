@@ -59,7 +59,11 @@ let
       fi
 
       # Noctalia Shell (niri / Quickshell-based Wayland shell)
-      if command -v noctalia-shell &>/dev/null && pgrep -x quickshell &>/dev/null; then
+      # NixOS wraps quickshell in a shell-script wrapper, so its /proc/PID/comm
+      # is `.quickshell-wra` (truncated `.quickshell-wrapped`), not `quickshell`.
+      # `pgrep -x quickshell` (exact comm match) misses it. Match the full
+      # command line instead so this works on both Nix and non-Nix distros.
+      if command -v noctalia-shell &>/dev/null && pgrep -f '/quickshell\b' &>/dev/null; then
         noctalia-shell ipc call wallpaper set "$wall" ""
         exit 0
       fi
