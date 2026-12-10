@@ -2,7 +2,7 @@
 
 Cross-platform random wallpaper rotation for NixOS and macOS via Home Manager.
 
-Ships with [Catppuccin Mocha](https://github.com/orangci/walls-catppuccin-mocha) (330 wallpapers) by default. Bring your own collections too.
+Ships with five pinned collections (about 2,000 wallpapers); [Catppuccin Mocha](https://github.com/orangci/walls-catppuccin-mocha) is on by default. Pick more by name, or bring your own.
 
 ## Install
 
@@ -33,21 +33,37 @@ Add the flake input and import the module:
 |--------|------|---------|-------------|
 | `services.wallpaper-rotation.enable` | bool | `false` | Enable wallpaper rotation |
 | `services.wallpaper-rotation.interval` | int | `900` | Rotation interval in seconds |
-| `services.wallpaper-rotation.collections` | list of packages | Catppuccin Mocha | Wallpaper collection derivations |
+| `services.wallpaper-rotation.presets` | list of names | `[ "catppuccin-mocha" ]` | Built-in collections to rotate through (see below) |
+| `services.wallpaper-rotation.collections` | list of packages | `[ ]` | Extra wallpaper collection derivations |
+
+## Presets
+
+| Name | Source | Images |
+|------|--------|--------|
+| `catppuccin-mocha` | [orangci/walls-catppuccin-mocha](https://github.com/orangci/walls-catppuccin-mocha) | 330 |
+| `catppuccin` | [zhichaoh/catppuccin-wallpapers](https://github.com/zhichaoh/catppuccin-wallpapers) | 242 |
+| `aesthetic` | [D3Ext/aesthetic-wallpapers](https://github.com/D3Ext/aesthetic-wallpapers) | 375 |
+| `nordic` | [linuxdotexe/nordic-wallpapers](https://github.com/linuxdotexe/nordic-wallpapers) | 550 |
+| `frenzy` | [FrenzyExists/wallpapers](https://github.com/FrenzyExists/wallpapers) | 488 |
+
+```nix
+services.wallpaper-rotation = {
+  enable = true;
+  presets = [ "catppuccin-mocha" "nordic" "aesthetic" ];
+};
+```
+
+Each preset is pinned to a commit and symlinked to `~/.local/share/wallpapers/<name>`.
 
 ## Custom collections
+
+Any derivation whose tree contains `.png`/`.jpg` files works; they are added to the presets.
 
 ```nix
 services.wallpaper-rotation = {
   enable = true;
   interval = 1800; # 30 minutes
   collections = [
-    (pkgs.fetchFromGitHub {
-      owner = "orangci";
-      repo = "walls-catppuccin-mocha";
-      rev = "7bfdf10d16ad3a689f9f0cf3a0930da3d1a245a8";
-      hash = "sha256-N+MZHSRcwOldS5Ai8B3YfKquKs9oeUW/GkV1iKM5+i8=";
-    })
     (pkgs.fetchFromGitHub {
       owner = "iQuickDev";
       repo = "catppuccin-wallpapers";
