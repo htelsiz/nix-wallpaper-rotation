@@ -16,6 +16,9 @@
 #   imports = [ nix-wallpaper-rotation.homeManagerModules.default ];
 #   services.wallpaper-rotation.enable = true;
 #   services.wallpaper-rotation.presets = [ "catppuccin-mocha" "nordic" ];
+#
+# Installs `wp`, a command line for wallpapers by vibe (`wp nordic`,
+# `wp vibe catppuccin`, `wp list`); the timer runs `wp` with no arguments.
 # =============================================================================
 
 { config, lib, pkgs, ... }:
@@ -71,30 +74,22 @@ let
 
   wallDir = "$HOME/.local/share/wallpapers";
 
-  darwinScript = lib.getExe (pkgs.writeShellApplication {
-    name = "wallpaper-rotate";
-    runtimeInputs = with pkgs; [ findutils coreutils ];
-    text = ''
-      [ -d "${wallDir}" ] || exit 0
-      wall=$(find -L "${wallDir}" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) | shuf -n1)
-      [ -n "$wall" ] || exit 0
-      /usr/bin/osascript -e "tell application \"System Events\" to set picture of every desktop to \"$wall\""
-    '';
-  });
+  # Platform-specific "put this file on screen" shell function.
+  darwinSetter = ''
+    set_wallpaper() {
+      /usr/bin/osascript -e "tell application \"System Events\" to set picture of every desktop to \"$1\""
+    }
+  '';
 
-  linuxScript = lib.getExe (pkgs.writeShellApplication {
-    name = "wallpaper-rotate";
-    runtimeInputs = with pkgs; [ findutils coreutils ];
-    text = ''
-      wall=$(find -L "${wallDir}" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \) | shuf -n1)
-      [ -n "$wall" ] || exit 0
-
-      desktop="''${XDG_CURRENT_DESKTOP:-}"
+  linuxSetter = ''
+    set_wallpaper() {
+      local wall="$1"
+      local desktop="''${XDG_CURRENT_DESKTOP:-}"
 
       # KDE Plasma
       if [ "$desktop" = "KDE" ] && command -v plasma-apply-wallpaperimage &>/dev/null; then
         plasma-apply-wallpaperimage "$wall" 2>/dev/null
-        exit 0
+        return 0
       fi
 
       # Noctalia Shell (niri / Quickshell-based Wayland shell)
@@ -104,28 +99,28 @@ let
       # command line instead so this works on both Nix and non-Nix distros.
       if command -v noctalia-shell &>/dev/null && pgrep -f '/quickshell\b' &>/dev/null; then
         noctalia-shell ipc call wallpaper set "$wall" ""
-        exit 0
+        return 0
       fi
 
       # GNOME
       if [ "$desktop" = "GNOME" ] && command -v gsettings &>/dev/null; then
         gsettings set org.gnome.desktop.background picture-uri "file://$wall"
         gsettings set org.gnome.desktop.background picture-uri-dark "file://$wall"
-        exit 0
+        return 0
       fi
 
       # Sway
       if [ "$desktop" = "sway" ] || [ "''${SWAYSOCK:-}" != "" ]; then
         if command -v swaymsg &>/dev/null; then
           swaymsg output '*' bg "$wall" fill
-          exit 0
+          return 0
         fi
       fi
 
       # Hyprland
       if [ "$desktop" = "Hyprland" ] && command -v hyprctl &>/dev/null; then
         hyprctl hyprpaper wallpaper ",$wall"
-        exit 0
+        return 0
       fi
 
       # Fallback: swaybg (kills previous instance, starts new one)
@@ -133,19 +128,135 @@ let
         pkill swaybg 2>/dev/null || true
         swaybg -i "$wall" -m fill &
         disown
-        exit 0
+        return 0
       fi
 
       # Fallback: feh (X11)
       if command -v feh &>/dev/null; then
         feh --bg-fill "$wall"
-        exit 0
+        return 0
       fi
 
-      echo "wallpaper-rotate: no supported wallpaper setter found" >&2
-      exit 1
+      echo "wp: no supported wallpaper setter found" >&2
+      return 1
+    }
+  '';
+
+  # `wp` — the command line. The rotation timer runs `wp` with no arguments.
+  #
+  #   wp                 a random wallpaper from the current vibe (or from everything)
+  #   wp <vibe>          a random wallpaper from that collection, right now
+  #   wp vibe <name>     lock rotation to that collection until `wp vibe off`
+  #   wp vibe            show the current vibe
+  #   wp list            collections with image counts (* = current vibe)
+  #   wp current         the file on screen now
+  #   wp open            open it in the default image viewer
+  wp = pkgs.writeShellApplication {
+    name = "wp";
+    runtimeInputs = with pkgs; [ findutils coreutils ];
+    text = ''
+      wallDir="${wallDir}"
+      stateDir="''${XDG_STATE_HOME:-$HOME/.local/state}/wallpaper-rotation"
+      mkdir -p "$stateDir"
+      vibeFile="$stateDir/vibe"
+      currentFile="$stateDir/current"
+
+      ${if isDarwin then darwinSetter else linuxSetter}
+
+      collections() {
+        [ -d "$wallDir" ] || return 0
+        find "$wallDir" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -printf '%f\n' | sort
+      }
+
+      images_in() {
+        find -L "$1" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \)
+      }
+
+      has_collection() {
+        [ -e "$wallDir/$1" ]
+      }
+
+      current_vibe() {
+        [ -f "$vibeFile" ] && cat "$vibeFile" || true
+      }
+
+      pick_from() {
+        local dir="$wallDir"
+        [ -n "$1" ] && dir="$wallDir/$1"
+        images_in "$dir" | shuf -n1
+      }
+
+      apply() {
+        local wall="$1"
+        if [ -z "$wall" ]; then
+          echo "wp: no wallpapers found in $wallDir" >&2
+          exit 1
+        fi
+        set_wallpaper "$wall" && echo "$wall" > "$currentFile"
+        echo "$wall"
+      }
+
+      usage() {
+        cat <<USAGE
+      wp — wallpapers by vibe
+        wp               random from the current vibe (or everything)
+        wp <vibe>        one from that collection now; vibes: $(collections | tr '\n' ' ')
+        wp vibe <name>   rotate only that collection until 'wp vibe off'
+        wp vibe          show the current vibe
+        wp list          collections and image counts
+        wp current       the wallpaper on screen
+        wp open          open it in the image viewer
+      USAGE
+      }
+
+      cmd="''${1:-}"
+      case "$cmd" in
+        "" | next)
+          apply "$(pick_from "$(current_vibe)")"
+          ;;
+        list)
+          vibe=$(current_vibe)
+          for c in $(collections); do
+            mark=" "; [ "$c" = "$vibe" ] && mark="*"
+            printf '%s %-20s %5d\n' "$mark" "$c" "$(images_in "$wallDir/$c" | wc -l)"
+          done
+          ;;
+        vibe)
+          case "''${2:-}" in
+            "") v=$(current_vibe); echo "''${v:-off (everything)}" ;;
+            off | all | any) rm -f "$vibeFile"; echo "vibe off: rotating through everything" ;;
+            *)
+              if ! has_collection "$2"; then
+                echo "wp: no collection '$2'; run 'wp list'" >&2; exit 1
+              fi
+              echo "$2" > "$vibeFile"
+              echo "vibe: $2"
+              apply "$(pick_from "$2")"
+              ;;
+          esac
+          ;;
+        current)
+          [ -f "$currentFile" ] && cat "$currentFile" || echo "wp: nothing set by wp yet" >&2
+          ;;
+        open)
+          [ -f "$currentFile" ] || { echo "wp: nothing set by wp yet" >&2; exit 1; }
+          ${if isDarwin then "open" else "xdg-open"} "$(cat "$currentFile")"
+          ;;
+        -h | --help | help)
+          usage
+          ;;
+        *)
+          if has_collection "$cmd"; then
+            apply "$(pick_from "$cmd")"
+          else
+            echo "wp: unknown vibe or command '$cmd'" >&2
+            usage >&2
+            exit 1
+          fi
+          ;;
+      esac
     '';
-  });
+  };
 in
 {
   options.services.wallpaper-rotation = {
@@ -175,6 +286,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    home.packages = [ wp ];
+
     # Symlink wallpaper collections into ~/.local/share/wallpapers/
     home.file =
       (lib.listToAttrs (map (name: {
@@ -190,7 +303,7 @@ in
     launchd.agents.wallpaper-rotation = lib.mkIf isDarwin {
       enable = true;
       config = {
-        ProgramArguments = [ darwinScript ];
+        ProgramArguments = [ (lib.getExe wp) ];
         RunAtLoad = true;
         StartInterval = cfg.interval;
       };
@@ -204,7 +317,7 @@ in
       };
       Service = {
         Type = "oneshot";
-        ExecStart = linuxScript;
+        ExecStart = lib.getExe wp;
       };
     };
 

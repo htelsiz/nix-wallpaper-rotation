@@ -55,6 +55,22 @@ services.wallpaper-rotation = {
 
 Each preset is pinned to a commit and symlinked to `~/.local/share/wallpapers/<name>`.
 
+## `wp` — wallpapers by vibe
+
+The module installs a `wp` command on every platform. The vibes are the collection names.
+
+```sh
+wp                 # random wallpaper from the current vibe (or everything)
+wp nordic          # one from the nordic collection, right now
+wp vibe catppuccin # rotate only catppuccin until `wp vibe off`
+wp vibe            # show the current vibe
+wp list            # collections with image counts, * marks the vibe
+wp current         # the file on screen
+wp open            # open it in the image viewer
+```
+
+The rotation timer (systemd user timer on Linux, launchd agent on macOS) just runs `wp`, so a vibe set from the shell is respected by the next rotation. A handy alias: `nextwp = "wp"`.
+
 ## Custom collections
 
 Any derivation whose tree contains `.png`/`.jpg` files works; they are added to the presets.
