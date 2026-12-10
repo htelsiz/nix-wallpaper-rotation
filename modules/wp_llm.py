@@ -201,27 +201,40 @@ def generate(parts: list[dict], key: str, max_tokens: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def thumbnail(path: Path) -> dict:
-    with Image.open(path) as im:
-        im = im.convert("RGB")
-        im.thumbnail((THUMB_SIDE, THUMB_SIDE))
-        buf = io.BytesIO()
-        im.save(buf, format="JPEG", quality=70)
+UNREADABLE = Tagged(subject="unreadable file", tags=["unreadable"], style="unreadable")
+
+
+def thumbnail(path: Path) -> dict | None:
+    """A small JPEG for the model, or None when the file is not a readable image."""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((THUMB_SIDE, THUMB_SIDE))
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=70)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
     return {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}}
 
 
 def tag_batch(paths: list[Path], key: str) -> list[Tagged]:
-    parts: list[dict] = []
-    for i, p in enumerate(paths):
-        parts.append({"text": f"image {i}:"})
-        parts.append(thumbnail(p))
-    parts.append({"text": TAG_PROMPT.format(n=len(paths), last=len(paths) - 1)})
-    text = generate(parts, key, max_tokens=4096)
-    raw = json.loads(text)
-    tagged = [Tagged.model_validate(o) for o in raw]
-    if len(tagged) != len(paths):
-        raise ValueError(f"expected {len(paths)} entries, got {len(tagged)}")
-    return tagged
+    """Tags aligned with `paths`; files Pillow cannot open are recorded as unreadable so they are
+    neither retried nor ever picked."""
+    thumbs = [(p, thumbnail(p)) for p in paths]
+    readable = [t for _, t in thumbs if t]
+    tagged: list[Tagged] = []
+    if readable:
+        parts: list[dict] = []
+        for i, t in enumerate(readable):
+            parts.append({"text": f"image {i}:"})
+            parts.append(t)
+        parts.append({"text": TAG_PROMPT.format(n=len(readable), last=len(readable) - 1)})
+        raw = json.loads(generate(parts, key, max_tokens=4096))
+        tagged = [Tagged.model_validate(o) for o in raw]
+        if len(tagged) != len(readable):
+            raise ValueError(f"expected {len(readable)} entries, got {len(tagged)}")
+    it = iter(tagged)
+    return [next(it) if t else UNREADABLE for _, t in thumbs]
 
 
 def cmd_index(paths: Paths, limit: int | None) -> None:
@@ -266,7 +279,7 @@ def cmd_pick(paths: Paths, vibe: str) -> None:
     index = Index.load(paths.index_file)
     if not index.entries:
         sys.exit("wp: nothing is indexed yet; run `wp index` first")
-    rels = sorted(index.entries)
+    rels = sorted(r for r, e in index.entries.items() if e.style != "unreadable")
     listing = "\n".join(f"{i}\t{index.entries[r].line}" for i, r in enumerate(rels))
     text = generate([{"text": PICK_PROMPT.format(vibe=vibe, listing=listing)}], key, max_tokens=8192)
     pick = Pick.model_validate_json(text)
