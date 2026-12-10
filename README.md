@@ -2,7 +2,7 @@
 
 Cross-platform random wallpaper rotation for NixOS and macOS via Home Manager.
 
-Ships with five pinned collections (about 2,000 wallpapers); [Catppuccin Mocha](https://github.com/orangci/walls-catppuccin-mocha) is on by default. Pick more by name, or bring your own.
+Ships with five pinned collections (about 2,000 wallpapers); [Catppuccin Mocha](https://github.com/orangci/walls-catppuccin-mocha) is on by default. Pick more by name, or bring your own. Then `wp vibe nature` and an LLM chooses what rotates.
 
 ## Install
 
@@ -57,19 +57,22 @@ Each preset is pinned to a commit and symlinked to `~/.local/share/wallpapers/<n
 
 ## `wp` — wallpapers by vibe
 
-The module installs a `wp` command on every platform. The vibes are the collection names.
+The module installs `wp`. Type a vibe in plain words; an LLM picks the wallpapers that fit it and the rotation cycles through that set.
 
 ```sh
-wp                 # random wallpaper from the current vibe (or everything)
-wp nordic          # one from the nordic collection, right now
-wp vibe catppuccin # rotate only catppuccin until `wp vibe off`
-wp vibe            # show the current vibe
-wp list            # collections with image counts, * marks the vibe
-wp current         # the file on screen
-wp open            # open it in the image viewer
+wp index                      # once: Gemini tags every wallpaper (resumable, cached)
+wp vibe nature                # the LLM picks the nature wallpapers; one goes up now
+wp vibe "cozy rainy night"    # any words work: mood, content, palette, style
+wp vibe                       # show the current vibe
+wp vibe off                   # back to everything
+wp                            # next wallpaper from the vibe set (what the timer runs)
+wp list                       # collections and index coverage
+wp current / wp open          # the file on screen / open it in the viewer
 ```
 
-The rotation timer (systemd user timer on Linux, launchd agent on macOS) just runs `wp`, so a vibe set from the shell is respected by the next rotation. A handy alias: `nextwp = "wp"`.
+The index lives in `$XDG_STATE_HOME/wallpaper-rotation/index.json` (subject, tags, mood, colors, style per image, from 384px thumbnails, 12 per request). The model is `gemini-3.8-flash`, override with `WP_MODEL`. The key is read from `GEMINI_API_KEY`, then `~/.config/wp/env` (a `GEMINI_API_KEY=...` line), then the sops-nix user secret `google_api_key`.
+
+The rotation timer (systemd user timer on Linux, launchd agent on macOS) just runs `wp`, so a vibe set from the shell is what rotates. A handy alias: `nextwp = "wp"`. Outside Home Manager: `nix run github:htelsiz/nix-wallpaper-rotation -- vibe nature`.
 
 ## Custom collections
 
